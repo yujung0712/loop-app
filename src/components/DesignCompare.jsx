@@ -1,38 +1,59 @@
-// 파일 속 영어 키 이름 → 화면에 보여줄 한글 이름
 import { LABELS } from "../adapters";
 
+function fmt(v) {
+  return typeof v === "number" ? String(parseFloat(v.toFixed(4))) : String(v);
+}
+
+function delta(a, b) {
+  if (typeof a !== "number" || typeof b !== "number" || a === 0) return null;
+  const pct = ((b - a) / a) * 100;
+  return `${pct > 0 ? "▲" : "▼"} ${Math.abs(pct).toFixed(1)}%`;
+}
+
 function DesignCompare({ initial, best }) {
-  const keys = Object.keys(initial);
+  const keys = Object.keys(best);
   const changed = keys.filter((k) => initial[k] !== best[k]);
-  const fixed = keys.filter((k) => initial[k] === best[k]);
+  const same = keys.filter((k) => initial[k] === best[k]);
 
   return (
-    <div style={{ border: "1px solid #ddd", borderRadius: 8, padding: 16 }}>
-      <h3 style={{ marginTop: 0 }}>처음 → 최종 설계</h3>
+    <div>
+      <div className="panel-head">
+        <h3>처음 → 최종 설계</h3>
+        <span>{changed.length > 0 ? `${changed.length}개 변경` : "변경 없음"}</span>
+      </div>
 
-      <table style={{ borderCollapse: "collapse", width: "100%" }}>
-        <thead>
-          <tr style={{ textAlign: "left", color: "#666", fontSize: 14 }}>
-            <th style={{ padding: 8 }}>변수</th>
-            <th style={{ padding: 8 }}>처음</th>
-            <th style={{ padding: 8 }}>최종</th>
-          </tr>
-        </thead>
-        <tbody>
-          {changed.map((k) => (
-            <tr key={k} style={{ borderTop: "1px solid #eee", fontWeight: "bold" }}>
-              <td style={{ padding: 8 }}>{LABELS[k] || k}</td>
-              <td style={{ padding: 8 }}>{initial[k]} mm</td>
-              <td style={{ padding: 8, color: "#c62828" }}>{best[k]} mm</td>
-            </tr>
+      {changed.length === 0 ? (
+        <div className="dc-same">처음 설계가 가장 좋았어요. 바뀐 값이 없어요.</div>
+      ) : (
+        <div className="dc-grid">
+          {changed.map((k) => {
+            const d = delta(initial[k], best[k]);
+            return (
+              <div className="dc-card chg" key={k}>
+                <div className="dc-label">{LABELS[k] || k}</div>
+                <div className="dc-vals">
+                  <span className="dc-old">{fmt(initial[k])}</span>
+                  <span className="dc-arrow">→</span>
+                  <span className="dc-new">{fmt(best[k])}</span>
+                  <span className="dc-unit">mm</span>
+                  {d && <span className="dc-delta">{d}</span>}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {same.length > 0 && (
+        <div className="dc-fixed">
+          <span>바뀌지 않은 값</span>
+          {same.map((k) => (
+            <span className="pchip" key={k}>
+              {LABELS[k] || k} <b>{fmt(best[k])} mm</b>
+            </span>
           ))}
-        </tbody>
-      </table>
-
-      <p style={{ color: "#888", fontSize: 13, marginBottom: 0 }}>
-        바뀌지 않은 값:{" "}
-        {fixed.map((k) => `${LABELS[k] || k} ${initial[k]}mm`).join(" · ")}
-      </p>
+        </div>
+      )}
     </div>
   );
 }

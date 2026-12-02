@@ -1,31 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { API_BASE, CASE_FILES, adaptCase } from "../adapters";
+import { API_BASE } from "../adapters";
+import { CASE_THEME, CASE_ORDER } from "../data/theme";
 
 // 실제로 해석을 돌릴 수 있는 케이스
 const RUNNABLE = ["flange", "beam", "desk", "pressure_vessel", "tsb", "fatigue"];
 
-// 플랜지 / 책상 / 압력용기 / TSB / 피로 / 시뮬레이션용 단계
-const STEPS = [
-  "입력",
-  "형상 생성",
-  "메시 크기",
-  "메시 생성",
-  "해석",
-  "허용값 평가",
-  "결과 출력",
-];
+// 플랜지 / 책상 / 압력용기 / TSB / 피로 단계
+const STEPS = ["입력", "형상 생성", "메시 크기", "메시 생성", "해석", "허용값 평가", "결과 출력"];
 // 외팔보용 단계
-const BEAM_STEPS = [
-  "입력",
-  "형상 생성",
-  "메시 생성",
-  "ANSYS 연결",
-  "해석",
-  "결과 정리",
-  "결과 출력",
-];
-const SUB = 5; // (시뮬레이션) 설계 하나를 평가할 때 거치는 단계 수 (②~⑥)
+const BEAM_STEPS = ["입력", "형상 생성", "메시 생성", "ANSYS 연결", "해석", "결과 정리", "결과 출력"];
 
 // 케이스별 화면 설정
 const RUN_INFO = {
@@ -107,7 +91,7 @@ const RUN_INFO = {
   },
   fatigue: {
     title: "구멍 뚫린 판 피로",
-    hint: "서버가 노트북의 ANSYS로 설계를 하나씩 바꿔 가며 해석해요. 설계 하나에 최대·최소 변위를 두 번 계산하고 약 20초, 보통 15~20개를 해석해서 7~10분 걸려요.",
+    hint: "서버가 노트북의 ANSYS로 설계를 하나씩 바꿔 가며 해석해요. 설계 하나에 최대·최소 변위를 두 번 계산하고 약 20초, 보통 15~20개를 해석해서 5~10분 걸려요.",
     steps: STEPS,
     labels: {
       plate_width_min: "판 폭 최소(mm)",
@@ -143,19 +127,6 @@ const RUN_INFO = {
   },
 };
 
-const btn = {
-  padding: "8px 16px",
-  borderRadius: 6,
-  border: "1px solid #bbb",
-  background: "white",
-  cursor: "pointer",
-  fontSize: 14,
-};
-
-function pad(n) {
-  return String(n).padStart(3, "0");
-}
-
 // 사이클 수를 읽기 좋게: 3400000 -> 3.40×10⁶
 function fmtCycles(n) {
   if (!(n > 0)) return "0";
@@ -168,65 +139,15 @@ function fmtCycles(n) {
   return `${mant.toFixed(2)}×10${sup}`;
 }
 
-function CaseLinks() {
-  return (
-    <div style={{ display: "flex", gap: 12, marginBottom: 12, flexWrap: "wrap" }}>
-      <Link to="/run/pressure_vessel">압력용기</Link>
-      <Link to="/run/desk">책상</Link>
-      <Link to="/run/flange">플랜지</Link>
-      <Link to="/run/beam">외팔보</Link>
-      <Link to="/run/tsb">TSB 봉</Link>
-      <Link to="/run/fatigue">피로</Link>
-    </div>
-  );
+// 초 -> "2분 5초"
+function fmtTime(s) {
+  if (s == null) return "0초";
+  const m = Math.floor(s / 60);
+  const r = Math.round(s % 60);
+  return m > 0 ? `${m}분 ${r}초` : `${r}초`;
 }
 
-// 단계 표시줄 (active보다 앞은 완료, active는 진행 중)
-function StepBar({ steps = STEPS, active, failed }) {
-  return (
-    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "16px 0" }}>
-      {steps.map((name, i) => {
-        const isDone = i < active;
-        const isActive = i === active;
-        const color = isActive ? (failed ? "#c62828" : "#1565c0") : isDone ? "#2e7d32" : "#999";
-        return (
-          <div
-            key={name}
-            style={{
-              padding: "6px 12px",
-              borderRadius: 16,
-              fontSize: 13,
-              border: "1px solid " + (isActive ? color : "#ddd"),
-              background: isDone ? "#e8f5e9" : isActive ? (failed ? "#fdecea" : "#e3f2fd") : "white",
-              color,
-              fontWeight: isActive ? "bold" : "normal",
-            }}
-          >
-            {isDone ? "✓" : i + 1} {name}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function ProgressBar({ percent }) {
-  return (
-    <div style={{ height: 10, background: "#eee", borderRadius: 5 }}>
-      <div
-        style={{
-          height: 10,
-          width: percent + "%",
-          background: "#1565c0",
-          borderRadius: 5,
-          transition: "width 0.3s",
-        }}
-      />
-    </div>
-  );
-}
-
-// ---- 플랜지 / 책상 / 압력용기 / TSB / 피로: 로그 한 줄을 보고 지금 어느 단계인지 추정해요 (모르면 null) ----
+// ---- 로그 한 줄을 보고 지금 어느 단계인지 추정해요 (모르면 null) ----
 function flangeStepOf(line) {
   if (line.includes("[RESULT]") || line.includes("[BISECTION]")) return 5;
   if (line.includes("post done")) return 5;
@@ -265,8 +186,8 @@ const BEAM_SUMMARY_KEYS = [
   "EB max bend stress",
 ];
 
-// "[RESULT] ..." 줄을 읽기 좋게 바꿔요 (플랜지 / 책상 / 압력용기 / TSB / 피로)
-// evalLine: 같은 순서의 "[EVAL 003] ..." 또는 "[ITER 003] ..." 줄 (설계 값이 들어 있어요)
+// "[RESULT] ..." 줄을 읽기 좋게 바꿔요
+// 돌려주는 값: { design, metric, sub, ratio, status(ok/warn/bad/fail), label }
 function describeResult(line, evalLine, pvLimit) {
   // 피로: life=... cycles | min_life=... | mass=... kg | max_mass=... kg | feasible=...
   const ft = line.match(
@@ -283,32 +204,34 @@ function describeResult(line, evalLine, pvLimit) {
       const d = evalLine.match(/W=([\d.]+) \| T=([\d.]+) \| D=([\d.]+)/);
       if (d) design = `폭 ${Number(d[1])} · 두께 ${Number(d[2])} · 구멍 ${Number(d[3])} mm`;
     }
-    const verdict = ok ? "✓ 합격" : !lifeOk ? "✕ 수명 부족" : "✕ 질량 초과";
     return {
-      text: `${design} → 수명 ${fmtCycles(life)} 사이클 · 질량 ${mass.toFixed(2)} kg  ${verdict}`,
-      color: ok ? "#2e7d32" : lifeOk ? "#ef6c00" : "#c62828",
-      failedSolve: false,
+      design,
+      metric: `${fmtCycles(life)} 사이클`,
+      sub: `질량 ${mass.toFixed(2)} kg · 필요 수명 ${fmtCycles(minLife)}`,
+      ratio: null,
+      status: ok ? "ok" : lifeOk ? "warn" : "bad",
+      label: ok ? "합격" : lifeOk ? "질량 초과" : "수명 부족",
     };
   }
 
   // TSB: Uabs=... mm | limit=... mm | feasible=...
-  const ts = line.match(
-    /Uabs=([\d.eE+-]+) mm \| limit=([\d.eE+-]+) mm \| feasible=(True|False)/
-  );
+  const ts = line.match(/Uabs=([\d.eE+-]+) mm \| limit=([\d.eE+-]+) mm \| feasible=(True|False)/);
   if (ts) {
     let design = "";
     if (evalLine) {
       const d = evalLine.match(/cyl_d = ([\d.]+) mm/);
       if (d) design = `지름 ${Number(d[1]).toFixed(3)} mm`;
     }
+    const v = Number(ts[1]);
+    const lim = Number(ts[2]);
+    const ok = ts[3] === "True";
     return {
-      value: Number(ts[1]),
-      limit: Number(ts[2]),
-      ok: ts[3] === "True",
       design,
-      unit: "mm",
-      digits: 3,
-      failedSolve: false,
+      metric: `${v.toFixed(3)} mm`,
+      sub: `허용 ${lim} mm`,
+      ratio: v / lim,
+      status: ok ? "ok" : "bad",
+      label: ok ? "합격" : "불합격",
     };
   }
 
@@ -325,14 +248,25 @@ function describeResult(line, evalLine, pvLimit) {
       if (d) design = `주관 ${Number(d[1])} · 노즐 ${Number(d[2])} · 패드 ${Number(d[3])} mm`;
     }
     const smax = Number(pv[1]);
+    // 풀리지 않은 설계에는 서버 코드가 정확히 10000 MPa를 줘요
+    if (Math.abs(smax - 10000) < 0.001) {
+      return {
+        design,
+        metric: "—",
+        sub: "ANSYS가 풀지 못해서 불합격으로 처리했어요",
+        ratio: null,
+        status: "fail",
+        label: "풀지 못함",
+      };
+    }
+    const ok = pv[3] === "True";
     return {
-      value: smax,
-      limit: pvLimit,
-      ok: pv[3] === "True",
       design,
-      unit: "MPa",
-      digits: 2,
-      failedSolve: Math.abs(smax - 10000) < 0.001, // 풀리지 않은 설계에 서버 코드가 주는 벌점 값(정확히 10000)
+      metric: `${smax.toFixed(1)} MPa`,
+      sub: `허용 ${pvLimit} MPa`,
+      ratio: smax / pvLimit,
+      status: ok ? "ok" : "bad",
+      label: ok ? "합격" : "불합격",
     };
   }
 
@@ -350,21 +284,79 @@ function describeResult(line, evalLine, pvLimit) {
     const d = evalLine.match(/leg_size = ([\d.]+) mm \| tabletop_thk = ([\d.]+) mm/);
     if (d) design = `다리 ${Number(d[1])} · 상판 ${Number(d[2])} mm`;
   }
-  if (vol) design += ` · 부피 ${(Number(vol[1]) / 1e6).toFixed(2)} L`;
+  const v = Number(m[1]);
+  const lim = Number(m[2]);
+  const ok = m[3] === "True";
   return {
-    value: Number(m[1]),
-    limit: Number(m[2]),
-    ok: m[3] === "True",
     design,
-    unit: "MPa",
-    digits: 2,
-    failedSolve: false,
+    metric: `${v.toFixed(2)} MPa`,
+    sub: vol ? `허용 ${lim} MPa · 부피 ${(Number(vol[1]) / 1e6).toFixed(2)} L` : `허용 ${lim} MPa`,
+    ratio: v / lim,
+    status: ok ? "ok" : "bad",
+    label: ok ? "합격" : "불합격",
   };
+}
+
+// 원형 진행률 게이지
+function Ring({ percent }) {
+  const r = 48;
+  const c = 2 * Math.PI * r;
+  return (
+    <div className="ring">
+      <svg width="116" height="116" viewBox="0 0 116 116">
+        <defs>
+          <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" style={{ stopColor: "var(--c1)" }} />
+            <stop offset="100%" style={{ stopColor: "var(--c2)" }} />
+          </linearGradient>
+        </defs>
+        <circle className="ring-bg" cx="58" cy="58" r={r} fill="none" strokeWidth="10" />
+        <circle
+          className="ring-fg"
+          cx="58"
+          cy="58"
+          r={r}
+          fill="none"
+          strokeWidth="10"
+          strokeLinecap="round"
+          strokeDasharray={c}
+          strokeDashoffset={c * (1 - percent / 100)}
+        />
+      </svg>
+      <div className="ring-txt">
+        <span>
+          {percent}
+          <small style={{ fontSize: 14, marginLeft: 1 }}>%</small>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+// 위쪽 진행 표시 (입력 -> 실행 -> 결과)
+function Stepper({ stage }) {
+  // stage: 0 = 실행 대기/진행 중, 1 = 실행 완료
+  return (
+    <div className="stepper">
+      <div className="stp done">
+        <span className="n">✓</span>입력
+      </div>
+      <span className="stp-line" />
+      <div className={"stp " + (stage === 1 ? "done" : "on")}>
+        <span className="n">{stage === 1 ? "✓" : "2"}</span>실행
+      </div>
+      <span className="stp-line" />
+      <div className={"stp " + (stage === 1 ? "on" : "")}>
+        <span className="n">3</span>결과
+      </div>
+    </div>
+  );
 }
 
 /* ---------- 실제 해석 (서버가 ANSYS를 돌려요) ---------- */
 function RealRun({ caseId }) {
   const cfg = RUN_INFO[caseId];
+  const th = CASE_THEME[caseId] || { c1: "#2f5bea", c2: "#7c3aed", icon: "🧩", time: "" };
   const isBeam = caseId === "beam";
   const isDesk = caseId === "desk";
   const isPV = caseId === "pressure_vessel";
@@ -375,6 +367,7 @@ function RealRun({ caseId }) {
   const [info, setInfo] = useState(null);
   const [message, setMessage] = useState("");
   const [starting, setStarting] = useState(false);
+  const logRef = useRef(null);
 
   // 2초마다 서버에 진행 상황을 물어봐요
   useEffect(() => {
@@ -415,6 +408,14 @@ function RealRun({ caseId }) {
     };
   }, [runId]);
 
+  const logLines = info ? info.log : [];
+
+  // 로그가 늘어나면 맨 아래로 스크롤
+  useEffect(() => {
+    const el = logRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [logLines.length]);
+
   const params = info && info.params ? info.params : {};
   const hasParams = Object.keys(params).length > 0;
 
@@ -442,7 +443,6 @@ function RealRun({ caseId }) {
   const running = status === "running";
   const done = status === "done";
   const failed = status === "failed";
-  const logLines = info ? info.log : [];
   const evalLines = info && info.eval_lines ? info.eval_lines : [];
 
   // 지금 단계 추정
@@ -466,22 +466,18 @@ function RealRun({ caseId }) {
   // 예상 해석 횟수 (추정)
   let est;
   if (isTsb) {
-    // 이분법: 지름 범위를 허용오차 이하로 좁힐 때까지 반으로 줄여요
     const lo = params.cyl_d_min ?? 40;
     const hi = params.cyl_d_max ?? 120;
     const tol = params.tol_mm ?? 0.01;
     const maxIter = params.max_iter ?? 20;
     est = Math.max(1, Math.min(maxIter, Math.ceil(Math.log2((hi - lo) / tol))));
   } else if (isPV || isFatigue) {
-    // 이웃 설계를 한 칸씩 바꿔 보는 탐색이라 횟수가 달라져요. 보통 15~25번이에요
     est = 18;
   } else if (isDesk) {
-    // 거친 탐색: 다리 굵기 10 mm 간격마다 2번, 세밀 탐색: 약 8번
     const legMin = params.leg_size_mm_min ?? 30;
     const legMax = params.leg_size_mm_max ?? 70;
     est = (Math.floor((legMax - legMin) / 10) + 1) * 2 + 8;
   } else {
-    // 플랜지(이분법): 양 끝 2번 + log2(범위 / 허용오차)
     const lo = params.pipe_thk_min ?? 5;
     const hi = params.pipe_thk_max ?? 15;
     const tol = params.tol_mm ?? 0.5;
@@ -518,68 +514,136 @@ function RealRun({ caseId }) {
       current = `지금 폭 ${Number(ft[1])} · 두께 ${Number(ft[2])} · 구멍 ${Number(ft[3])} mm 평가 중`;
   }
 
-  // 외팔보: 결과 요약 줄
-  const beamSummary = logLines
+  // 외팔보: 해석 요약 (이름 = 값)
+  const beamRows = logLines
     .filter((l) => BEAM_SUMMARY_KEYS.some((k) => l.includes(k)))
-    .map((l) => l.replace(/\s+/g, " ").trim());
+    .map((l) => {
+      const t = l.replace(/\s+/g, " ").trim();
+      const i = t.indexOf("=");
+      return i > 0 ? [t.slice(0, i).trim(), t.slice(i + 1).trim()] : [t, ""];
+    });
+
+  // 상태에 따른 문구
+  const title = !info ? "시작 대기" : running ? "해석 중" : done ? "해석 완료" : "해석 실패";
+  const chipText = !info ? "대기 중" : running ? "실행 중" : done ? "✓ 완료" : "✕ 실패";
+
+  const pipeActive = info ? active : -1;
 
   return (
-    <div>
-      <h2>③ 실행 · 진행 · {cfg.title}</h2>
-      <CaseLinks />
-      <p style={{ color: "#1565c0", fontSize: 13 }}>{cfg.hint}</p>
+    <div style={{ "--c1": th.c1, "--c2": th.c2 }}>
+      <Stepper stage={done ? 1 : 0} />
+
+      <div className="case-hero">
+        <div className="case-hero-ico">{th.icon}</div>
+        <div>
+          <h2>실행 · {cfg.title}</h2>
+          <p>서버가 ANSYS로 해석하는 과정을 실시간으로 보여 줘요.</p>
+        </div>
+        <span className={"chip-time" + (running ? " st-live" : "")}>{chipText}</span>
+      </div>
+
+      <nav className="tabs">
+        {CASE_ORDER.filter((id) => RUNNABLE.includes(id)).map((id) => {
+          const t = CASE_THEME[id];
+          return (
+            <Link
+              key={id}
+              to={"/run/" + id}
+              className={"tab" + (id === caseId ? " on" : "")}
+              style={{ "--tc1": t.c1, "--tc2": t.c2 }}
+            >
+              {t.icon} {RUN_INFO[id].title}
+            </Link>
+          );
+        })}
+      </nav>
+
+      <div className="sec-note" style={{ marginTop: 0 }}>
+        {cfg.hint}
+      </div>
 
       {/* 이번 실행의 입력값 */}
       {info && (
-        <div
-          style={{
-            background: "#f5f5f5",
-            borderRadius: 6,
-            padding: 10,
-            fontSize: 13,
-            color: "#444",
-            marginBottom: 8,
-          }}
-        >
-          <b>이번 실행 입력값</b>
+        <div className="panel">
+          <div className="panel-head">
+            <h3>이번 실행 입력값</h3>
+            <span>{hasParams ? `${Object.keys(params).length}개` : "기본값"}</span>
+          </div>
           {hasParams ? (
-            <div>
-              {Object.entries(params)
-                .map(([k, v]) => `${cfg.labels[k] || k} ${v}`)
-                .join("  ·  ")}
+            <div className="chips">
+              {Object.entries(params).map(([k, v]) => {
+                const label = cfg.labels[k] || k;
+                return (
+                  <span className="pchip" key={k}>
+                    {label} <b>{v}</b>
+                  </span>
+                );
+              })}
             </div>
           ) : (
-            <div>입력 화면을 거치지 않아 서버의 기본값으로 실행했어요.</div>
+            <div style={{ fontSize: 14, color: "var(--muted)" }}>
+              입력 화면을 거치지 않아 서버의 기본값으로 실행했어요.
+            </div>
           )}
         </div>
       )}
 
-      <StepBar steps={cfg.steps} active={active} failed={failed} />
-
-      <div style={{ marginBottom: 4, fontSize: 14 }}>
-        {isBeam ? (
-          <>
-            해석 1회 ({percent}%)
-            {info && `  ·  경과 ${info.elapsed_s}초`}
-          </>
-        ) : (
-          <>
-            해석 {completed}회 완료 (예상 약 {est}회 · {percent}%)
-            {info && `  ·  경과 ${info.elapsed_s}초`}
-            {running && current && `  ·  ${current}`}
-          </>
-        )}
+      {/* 진행률 */}
+      <div className="panel">
+        <div className="prog">
+          <Ring percent={percent} />
+          <div className="prog-body">
+            <div className="prog-title">{title}</div>
+            <div className="prog-sub">
+              {isBeam
+                ? "해석 1회"
+                : `해석 ${completed}회 완료 · 예상 약 ${est}회`}
+              {info && ` · 경과 ${fmtTime(info.elapsed_s)}`}
+            </div>
+            {running && current && <div className="prog-now">{current}</div>}
+            <div className="bar">
+              <div className={"bar-fill" + (running ? " live" : "")} style={{ width: percent + "%" }} />
+            </div>
+            {(isDesk || isPV || isFatigue) && (
+              <p className="prog-hint">
+                탐색 중에 해석 횟수가 달라질 수 있어서 예상 횟수는 대략적인 값이에요.
+              </p>
+            )}
+          </div>
+        </div>
       </div>
-      <ProgressBar percent={percent} />
-      {(isDesk || isPV || isFatigue) && (
-        <p style={{ color: "#888", fontSize: 12, marginTop: 4 }}>
-          탐색 중에 해석 횟수가 달라질 수 있어서 예상 횟수는 대략적인 값이에요.
-        </p>
-      )}
+
+      {/* 7단계 */}
+      <div className="panel">
+        <div className="panel-head">
+          <h3>진행 단계</h3>
+          <span>{cfg.steps[Math.min(Math.max(pipeActive, 0), cfg.steps.length - 1)]}</span>
+        </div>
+        <div className="pipe">
+          {cfg.steps.map((name, i) => {
+            const isDone = done || i < pipeActive;
+            let cls = "pn";
+            if (isDone) cls += " done";
+            else if (i === pipeActive) cls += failed ? " err" : " cur";
+            return (
+              <div className={cls} key={name}>
+                <span className="pn-dot">
+                  {isDone ? "✓" : failed && i === pipeActive ? "!" : i + 1}
+                </span>
+                {name}
+              </div>
+            );
+          })}
+        </div>
+      </div>
 
       {/* 버튼 */}
-      <div style={{ display: "flex", gap: 8, alignItems: "center", margin: "16px 0" }}>
-        <button style={btn} onClick={start} disabled={starting || running}>
+      <div className="act-row">
+        <button
+          className={"act-btn" + (runId ? "" : " act-main")}
+          onClick={start}
+          disabled={starting || running}
+        >
           {runId
             ? hasParams
               ? "↺ 같은 입력값으로 다시 실행"
@@ -587,262 +651,119 @@ function RealRun({ caseId }) {
             : "▶ 기본 입력값으로 해석 시작"}
         </button>
         {done && (
-          <Link
-            to={`/result/${caseId}?run=${runId}`}
-            style={{
-              ...btn,
-              textDecoration: "none",
-              color: "#2e7d32",
-              borderColor: "#2e7d32",
-            }}
-          >
+          <Link to={`/result/${caseId}?run=${runId}`} className="act-btn act-main">
             결과 보기 →
           </Link>
         )}
-        <Link to={`/input/${caseId}`} style={{ fontSize: 14 }}>
+        <Link to={`/input/${caseId}`} className="act-link">
           입력값 바꾸기
         </Link>
       </div>
 
-      {message && <p style={{ color: "#c62828", fontSize: 14 }}>! {message}</p>}
+      {message && (
+        <div className="form-err" style={{ marginTop: 14 }}>
+          {message}
+        </div>
+      )}
 
       {failed && (
-        <p style={{ color: "#c62828", fontSize: 14 }}>
-          해석이 실패했어요. 아래 로그의 마지막 줄을 확인하세요. ANSYS가 남아 있다면
-          작업 관리자에서 끄고 다시 실행해 보세요.
+        <div className="form-err" style={{ marginTop: 14 }}>
+          해석이 실패했어요. 아래 로그의 마지막 줄을 확인하세요. ANSYS가 남아 있다면 작업
+          관리자에서 끄고 다시 실행해 보세요.
           {(isPV || isFatigue) &&
             " 이 코드는 해석 횟수가 '최대 해석 횟수'에 닿으면 결과 없이 끝나니, 값을 늘려 보세요."}
-        </p>
+        </div>
       )}
 
       {/* 플랜지 / 책상 / 압력용기 / TSB / 피로: 끝난 해석 결과 */}
       {!isBeam && info && info.results.length > 0 && (
-        <div style={{ marginBottom: 12 }}>
+        <div className="panel">
+          <div className="panel-head">
+            <h3>해석 결과</h3>
+            <span>{info.results.length}개 완료</span>
+          </div>
           {info.results.map((line, i) => {
             const r = describeResult(line, evalLines[i], params.stress_limit_MPa ?? 180);
             if (!r)
               return (
-                <div key={i} style={{ fontSize: 14, fontFamily: "monospace" }}>
-                  {`#${i} ${line.replace("[RESULT] ", "")}`}
-                </div>
-              );
-            if (r.text)
-              return (
-                <div
-                  key={i}
-                  style={{ fontSize: 14, fontFamily: "monospace", color: r.color }}
-                >
-                  {`#${i}  ${r.text}`}
-                </div>
-              );
-            if (r.failedSolve)
-              return (
-                <div
-                  key={i}
-                  style={{ fontSize: 14, fontFamily: "monospace", color: "#ef6c00" }}
-                >
-                  {`#${i}  ${r.design} → ANSYS가 풀지 못함 (불합격으로 처리)`}
+                <div key={i} className="rrow fail">
+                  <span className="ridx">{i}</span>
+                  <div className="rdesign" style={{ gridColumn: "2 / 5" }}>
+                    {line.replace("[RESULT] ", "")}
+                  </div>
                 </div>
               );
             return (
-              <div
-                key={i}
-                style={{
-                  fontSize: 14,
-                  fontFamily: "monospace",
-                  color: r.ok ? "#2e7d32" : "#c62828",
-                }}
-              >
-                {`#${i}  ${r.design} → ${r.value.toFixed(r.digits)} ${r.unit} (허용 ${r.limit})  `}
-                {r.ok ? "✓ 합격" : "✕ 불합격"}
+              <div key={i} className={"rrow " + r.status}>
+                <span className="ridx">{i}</span>
+                <div>
+                  <div className="rdesign">{r.design || `해석 ${i}`}</div>
+                  <div className="rsub">{r.sub}</div>
+                  {r.ratio != null && (
+                    <div className="rbar">
+                      <i style={{ width: Math.min(r.ratio / 2, 1) * 100 + "%" }} />
+                      <b />
+                    </div>
+                  )}
+                </div>
+                <div className="rmetric">{r.metric}</div>
+                <span className={"rbadge " + r.status}>{r.label}</span>
               </div>
             );
           })}
+          <p className="rlegend">
+            {isFatigue
+              ? "초록 = 합격 · 주황 = 수명은 충분하지만 질량이 허용을 넘음 · 빨강 = 수명 부족"
+              : "막대의 가운데 세로선이 허용값이에요. 막대가 선을 넘으면 불합격이에요."}
+          </p>
         </div>
       )}
 
-      {/* 외팔보: 결과 요약 */}
-      {isBeam && beamSummary.length > 0 && (
-        <div
-          style={{
-            marginBottom: 12,
-            fontSize: 14,
-            fontFamily: "monospace",
-            color: "#2e7d32",
-          }}
-        >
-          {beamSummary.map((l, i) => (
-            <div key={i}>{l}</div>
+      {/* 외팔보: 해석 요약 */}
+      {isBeam && beamRows.length > 0 && (
+        <div className="panel">
+          <div className="panel-head">
+            <h3>해석 요약</h3>
+            <span>ANSYS vs 이론</span>
+          </div>
+          <div className="kv">
+            {beamRows.map(([k, v], i) => (
+              <div className="kv-item" key={i}>
+                <div className="kv-k">{k}</div>
+                <div className="kv-v">{v}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 로그 터미널 */}
+      <div className="term">
+        <div className="term-bar">
+          <i />
+          <i />
+          <i />
+          <span>ANSYS 로그</span>
+          {running && <em>● LIVE</em>}
+        </div>
+        <div className="term-body" ref={logRef}>
+          {logLines.length === 0 && <div>시작 버튼을 누르면 로그가 나와요.</div>}
+          {logLines.map((l, i) => (
+            <div
+              key={i}
+              className={
+                l.startsWith("[RESULT]")
+                  ? "ln-res"
+                  : l.startsWith("[DONE]") || l.startsWith("Best")
+                  ? "ln-ok"
+                  : undefined
+              }
+            >
+              {l}
+            </div>
           ))}
+          {done && <div className="ln-ok">[DONE] 모든 해석이 끝났어요.</div>}
         </div>
-      )}
-
-      {/* 로그 창 */}
-      <div
-        style={{
-          background: "#1e1e1e",
-          color: "#d4d4d4",
-          fontFamily: "monospace",
-          fontSize: 13,
-          padding: 12,
-          borderRadius: 8,
-          minHeight: 160,
-          maxHeight: 280,
-          overflow: "auto",
-          whiteSpace: "pre-wrap",
-        }}
-      >
-        {logLines.length === 0 && <div>시작 버튼을 누르면 로그가 나와요.</div>}
-        {logLines.map((l, i) => (
-          <div key={i}>{l}</div>
-        ))}
-        {done && <div style={{ color: "#81c784" }}>[DONE] 모든 해석이 끝났어요.</div>}
-      </div>
-    </div>
-  );
-}
-
-/* ---------- 시뮬레이션 (받아 둔 기록 재생) ---------- */
-function SimRun() {
-  const { caseId } = useParams();
-  const [view, setView] = useState(null);
-  const [error, setError] = useState(false);
-  const [tick, setTick] = useState(0);
-  const [running, setRunning] = useState(false);
-
-  useEffect(() => {
-    setView(null);
-    setError(false);
-    setTick(0);
-    setRunning(false);
-    const files = CASE_FILES[caseId];
-    if (!files) return;
-    fetch(files.json)
-      .then((res) => {
-        if (!res.ok) throw new Error("load failed");
-        return res.json();
-      })
-      .then((json) => setView(adaptCase(caseId, json)))
-      .catch(() => setError(true));
-  }, [caseId]);
-
-  const total = view ? view.history.length : 0;
-  const t = Math.min(tick, total * SUB);
-  const finished = view !== null && t >= total * SUB;
-
-  useEffect(() => {
-    if (!running || !view) return;
-    const id = setInterval(() => setTick((x) => x + 1), 200);
-    return () => clearInterval(id);
-  }, [running, view]);
-
-  useEffect(() => {
-    if (finished) setRunning(false);
-  }, [finished]);
-
-  if (!CASE_FILES[caseId]) return <p>아직 준비되지 않은 케이스예요.</p>;
-  if (error) return <p>파일을 불러오지 못했어요.</p>;
-  if (!view) return <p>불러오는 중...</p>;
-
-  const evalIdx = Math.floor(t / SUB);
-  const sub = t % SUB;
-
-  let active;
-  if (finished) active = STEPS.length;
-  else if (t === 0 && !running) active = 0;
-  else active = sub + 1;
-
-  const done = view.history.slice(0, evalIdx);
-  const current = !finished && (running || t > 0) ? view.history[evalIdx] : null;
-  const percent = total === 0 ? 0 : Math.round((evalIdx / total) * 100);
-
-  return (
-    <div>
-      <h2>③ 실행 · 진행 · {view.title}</h2>
-      <CaseLinks />
-
-      <p style={{ color: "#888", fontSize: 13 }}>
-        ※ 이 케이스는 아직 서버 실행이 연결되지 않아서, 받아 둔 해석 기록을
-        재생하는 시뮬레이션이에요.
-      </p>
-
-      <StepBar steps={STEPS} active={active} failed={false} />
-
-      <div style={{ marginBottom: 4, fontSize: 14 }}>
-        해석 {evalIdx} / {total}회 ({percent}%)
-      </div>
-      <ProgressBar percent={percent} />
-
-      <div style={{ display: "flex", gap: 8, margin: "16px 0" }}>
-        {!running && !finished && (
-          <button style={btn} onClick={() => setRunning(true)}>
-            {t === 0 ? "▶ 시작" : "▶ 계속"}
-          </button>
-        )}
-        {running && (
-          <button style={btn} onClick={() => setRunning(false)}>
-            ⏸ 일시정지
-          </button>
-        )}
-        {t > 0 && (
-          <button
-            style={btn}
-            onClick={() => {
-              setRunning(false);
-              setTick(0);
-            }}
-          >
-            ↺ 처음부터
-          </button>
-        )}
-        {finished && (
-          <Link
-            to={"/result/" + caseId}
-            style={{
-              ...btn,
-              textDecoration: "none",
-              color: "#2e7d32",
-              borderColor: "#2e7d32",
-            }}
-          >
-            결과 보기 →
-          </Link>
-        )}
-      </div>
-
-      <div
-        style={{
-          background: "#1e1e1e",
-          color: "#d4d4d4",
-          fontFamily: "monospace",
-          fontSize: 13,
-          padding: 12,
-          borderRadius: 8,
-          minHeight: 160,
-          maxHeight: 280,
-          overflow: "auto",
-          whiteSpace: "pre-wrap",
-        }}
-      >
-        {done.length === 0 && !current && <div>시작 버튼을 누르면 로그가 나와요.</div>}
-        {done.map((h) => (
-          <div key={h.eval}>
-            {`[EVAL ${pad(h.eval)}] `}
-            {Object.entries(h.design)
-              .map(([k, v]) => `${k}=${v}`)
-              .join(" ")}
-            {` → 값=${h.value.toFixed(1)} `}
-            <span style={{ color: h.feasible ? "#81c784" : "#e57373" }}>
-              {h.feasible ? "합격" : "불합격"}
-            </span>
-          </div>
-        ))}
-        {current && (
-          <div style={{ color: "#90caf9" }}>
-            {`[EVAL ${pad(current.eval)}] ${STEPS[active]} 중...`}
-          </div>
-        )}
-        {finished && <div style={{ color: "#81c784" }}>[DONE] 모든 해석이 끝났어요.</div>}
       </div>
     </div>
   );
@@ -850,9 +771,11 @@ function SimRun() {
 
 function Run() {
   const { caseId } = useParams();
+  if (!RUNNABLE.includes(caseId)) {
+    return <div className="notice">아직 준비되지 않은 케이스예요.</div>;
+  }
   // key를 주면 케이스를 바꿀 때 화면 상태가 새로 만들어져요
-  if (RUNNABLE.includes(caseId)) return <RealRun key={caseId} caseId={caseId} />;
-  return <SimRun key={caseId} />;
+  return <RealRun key={caseId} caseId={caseId} />;
 }
 
 export default Run;

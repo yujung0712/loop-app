@@ -1,16 +1,12 @@
 import { LABELS } from "../adapters";
 
-const PRESSURE_MPA = 5; // 압력용기 내압 (파일에 없어서 일단 직접 적어 둠)
-
-const COLORS = {
-  error: { bg: "#fdecea", bar: "#c62828", icon: "✕" },
-  warn: { bg: "#fff4e5", bar: "#ef6c00", icon: "!" },
-  ok: { bg: "#e8f5e9", bar: "#2e7d32", icon: "✓" },
-};
+const ICON = { error: "✕", warn: "!", ok: "✓" };
 
 function Checks({ view, raw, caseId }) {
   const history = view.history;
   const items = [];
+  // 실행할 때 입력한 값 (저장해 둔 기본 결과에는 없어요)
+  const P = (raw._meta && raw._meta.params) || {};
 
   // 점검 1: 합격한 설계가 하나라도 있는지
   if (history.every((h) => !h.feasible)) {
@@ -23,7 +19,17 @@ function Checks({ view, raw, caseId }) {
     });
   }
 
-  // 점검 2: 최종 설계가 탐색한 값 중 가장 큰 값/작은 값에 걸렸는지
+  // 점검 2: ANSYS가 풀지 못한 설계가 있는지
+  const failedIds = history.filter((h) => h.failed).map((h) => h.eval);
+  if (failedIds.length > 0) {
+    items.push({
+      level: "warn",
+      title: `ANSYS가 풀지 못한 설계가 ${failedIds.length}개 있어요`,
+      detail: `해석 번호 ${failedIds.join(", ")}번은 계산이 실패해서 불합격으로 처리하고 탐색을 이어갔어요. 메시나 모델이 불안정할 수 있어요.`,
+    });
+  }
+
+  // 점검 3: 최종 설계가 탐색한 값 중 가장 큰 값/작은 값에 걸렸는지
   const edge = [];
   Object.keys(view.best).forEach((k) => {
     const vals = history.map((h) => h.design[k]);
@@ -42,28 +48,31 @@ function Checks({ view, raw, caseId }) {
   }
 
   // 아래 두 점검은 압력용기 전용
-  if (caseId === "pressure_vessel") {
+  if (caseId === "pressure_vessel" && raw.best_result) {
     const best = raw.best_result;
+    const pressure = P.pressure_MPa ?? 5; // 입력한 내압 (없으면 기본값 5)
 
-    const [fx, fy] = best.pressure_resultant_force_vector_N;
-    const side = Math.hypot(fx, fy);
-    if (side > 1000) {
-      items.push({
-        level: "warn",
-        title: "내압 합력이 한쪽으로 쏠려 있어요",
-        detail: `옆 방향 합력이 약 ${side.toFixed(0)} N이에요. 대칭 구조에 안쪽 압력만 걸었다면 0에 가까워야 해서, 압력이 일부 면에 빠졌거나 방향이 틀렸을 수 있어요.`,
-      });
+    const vec = best.pressure_resultant_force_vector_N;
+    if (Array.isArray(vec)) {
+      const side = Math.hypot(vec[0], vec[1]);
+      if (side > 1000) {
+        items.push({
+          level: "warn",
+          title: "내압 합력이 한쪽으로 쏠려 있어요",
+          detail: `옆 방향 합력이 약 ${side.toFixed(0)} N이에요. 대칭 구조에 안쪽 압력만 걸었다면 0에 가까워야 해서, 압력이 일부 면에 빠졌거나 방향이 틀렸을 수 있어요.`,
+        });
+      }
     }
 
     const r = best.design.main_inner_d / 2;
     const t = best.design.main_wall_thk;
-    const theory = (PRESSURE_MPA * r) / t;
+    const theory = (pressure * r) / t;
     const ratio = best.Smax_MPa / theory;
     if (ratio > 3) {
       items.push({
         level: "warn",
         title: "이론값과 차이가 너무 커요",
-        detail: `주관의 이론 응력(pR/t)은 약 ${theory.toFixed(1)} MPa인데 해석은 ${best.Smax_MPa.toFixed(1)} MPa로 ${ratio.toFixed(1)}배예요. 노즐 연결부 효과를 감안해도 큰 차이라서 모델을 확인해야 해요.`,
+        detail: `주관의 이론 응력(pR/t, 내압 ${pressure} MPa 기준)은 약 ${theory.toFixed(1)} MPa인데 해석은 ${best.Smax_MPa.toFixed(1)} MPa로 ${ratio.toFixed(1)}배예요. 노즐 연결부 효과를 감안해도 큰 차이라서 모델을 확인해야 해요.`,
       });
     }
   }
@@ -76,28 +85,25 @@ function Checks({ view, raw, caseId }) {
     });
   }
 
+  const issues = items.filter((i) => i.level !== "ok").length;
+
   return (
     <div>
-      <h3>자동 점검</h3>
-      {items.map((it) => (
-        <div
-          key={it.title}
-          style={{
-            background: COLORS[it.level].bg,
-            borderLeft: `6px solid ${COLORS[it.level].bar}`,
-            borderRadius: 6,
-            padding: 12,
-            marginBottom: 8,
-          }}
-        >
-          <div style={{ fontWeight: "bold", color: COLORS[it.level].bar }}>
-            {COLORS[it.level].icon} {it.title}
+      <div className="panel-head">
+        <h3>자동 점검</h3>
+        <span>{issues === 0 ? "이상 없음" : `확인할 것 ${issues}건`}</span>
+      </div>
+      <div className="chk-list">
+        {items.map((it) => (
+          <div className={"chk " + it.level} key={it.title}>
+            <div className="chk-ico">{ICON[it.level]}</div>
+            <div>
+              <div className="chk-title">{it.title}</div>
+              {it.detail && <div className="chk-detail">{it.detail}</div>}
+            </div>
           </div>
-          {it.detail && (
-            <div style={{ fontSize: 14, marginTop: 4 }}>{it.detail}</div>
-          )}
-        </div>
-      ))}
+        ))}
+      </div>
     </div>
   );
 }
